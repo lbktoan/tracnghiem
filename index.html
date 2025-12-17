@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bài Trắc Nghiệm</title>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            max-width: 900px; 
+            margin: 40px auto; 
+            padding: 20px; 
+            background: #f0f5f9; 
+            color: #333;
+        }
+        h1 { text-align: center; color: #2c3e50; }
+        .intro-screen {
+            background: white;
+            padding: 40px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+            text-align: center;
+            max-width: 500px;
+            margin: 80px auto;
+        }
+        .intro-screen input, .intro-screen select {
+            width: 80%;
+            padding: 12px;
+            margin: 15px 0;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+        .intro-screen button {
+            padding: 12px 30px;
+            font-size: 18px;
+            background: #27ae60;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        .intro-screen button:hover { background: #219653; }
+
+        #quiz-container { display: none; text-align: left; }
+        .student-info {
+            background: #e8f4fd;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 30px;
+            font-size: 18px;
+            text-align: center;
+            font-weight: bold;
+        }
+        .question { 
+            background: white; 
+            padding: 20px; 
+            margin-bottom: 25px; 
+            border-radius: 10px; 
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1); 
+        }
+        .options label { 
+            display: block; 
+            margin: 12px 0; 
+            padding: 8px; 
+            border-radius: 5px; 
+            cursor: pointer; 
+        }
+        .options label:hover { background: #f0f8ff; }
+
+        button#submit-btn {
+            display: block;
+            width: 220px;
+            margin: 40px auto;
+            padding: 15px;
+            font-size: 18px;
+            background: #27ae60;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+        #result {
+            text-align: center;
+            padding: 30px;
+            background: #ecf0f1;
+            border-radius: 10px;
+            margin-top: 40px;
+            display: none;
+            border: 2px solid #bdc3c7;
+        }
+        .correct { color: #27ae60; font-weight: bold; }
+        .wrong { color: #e74c3c; font-weight: bold; }
+        .admin-link { text-align: center; margin: 20px 0; }
+    </style>
+</head>
+<body>
+
+    <div class="admin-link">
+        <a href="admin.html">Trang quản trị (dành cho giáo viên)</a>
+    </div>
+
+    <!-- Trang nhập thông tin học sinh (không cần đăng nhập) -->
+    <div class="intro-screen" id="intro-screen">
+        <h1>BÀI TRẮC NGHIỆM</h1>
+        <p>Vui lòng nhập thông tin trước khi làm bài</p>
+        
+        <input type="text" id="student-name" placeholder="Họ và tên" required>
+        
+        <select id="student-class" required>
+            <option value="" disabled selected>Chọn lớp</option>
+            <option value="8A">8A</option>
+            <option value="8B">8B</option>
+            <option value="8C">8C</option>
+        </select>
+        
+        <button onclick="startQuiz()">BẮT ĐẦU LÀM BÀI</button>
+    </div>
+
+    <!-- Trang làm bài -->
+    <div id="quiz-container">
+        <div class="student-info" id="student-info"></div>
+        <h1 style="text-align:center;">BÀI TRẮC NGHIỆM</h1>
+        <form id="quiz-form"></form>
+        <button type="button" id="submit-btn" onclick="submitQuiz()">NỘP BÀI</button>
+        <div id="result"></div>
+    </div>
+
+<script>
+// Firebase Config
+const firebaseConfig = {
+  apiKey: "AIzaSyCqCMSnX9AS_ldkgWFf_NOfRpSpCDSbSoI",
+  authDomain: "lebakhanhtoan-18bd1.firebaseapp.com",
+  projectId: "lebakhanhtoan-18bd1",
+  storageBucket: "lebakhanhtoan-18bd1.firebasestorage.app",
+  messagingSenderId: "18598849922",
+  appId: "1:18598849922:web:953c04a604cccc3c65339b",
+  measurementId: "G-BWH7B6HZSC"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+
+let questions = [];
+let studentAnswers = [];
+let currentTeacherUID = localStorage.getItem('currentTeacherUID'); // Lấy UID giáo viên gần nhất đã đăng nhập ở admin
+
+// Nếu chưa có UID giáo viên nào (chưa ai đăng nhập admin), hiển thị thông báo
+if (!currentTeacherUID) {
+    document.getElementById('intro-screen').innerHTML = 
+        `<h1>Chưa có bộ câu hỏi</h1><p>Giáo viên cần đăng nhập vào <a href="admin.html">trang quản trị</a> trước để kích hoạt bộ câu hỏi.</p>`;
+}
+
+function loadQuestions() {
+    if (!currentTeacherUID) return;
+    db.collection('teachers').doc(currentTeacherUID).collection('questions')
+      .orderBy('index')
+      .onSnapshot(snapshot => {
+          questions = [];
+          snapshot.forEach(doc => questions.push(doc.data()));
+          if (questions.length === 0) {
+              alert('Chưa có câu hỏi nào. Giáo viên vui lòng thêm câu hỏi ở trang quản trị.');
+          }
+      });
+}
+
+function startQuiz() {
+    const studentName = document.getElementById('student-name').value.trim();
+    const studentClass = document.getElementById('student-class').value;
+
+    if (!studentName || !studentClass) {
+        alert('Vui lòng nhập đầy đủ Họ và tên và chọn Lớp!');
+        return;
+    }
+
+    document.getElementById('intro-screen').style.display = 'none';
+    document.getElementById('quiz-container').style.display = 'block';
+    document.getElementById('student-info').textContent = 
+        `Họ và tên: ${studentName} — Lớp: ${studentClass}`;
+
+    loadQuestions();
+    renderQuiz();
+}
+
+function renderQuiz() {
+    const form = document.getElementById('quiz-form');
+    form.innerHTML = '';
+    studentAnswers = new Array(questions.length).fill(null);
+
+    questions.forEach((item, index) => {
+        const div = document.createElement('div');
+        div.className = 'question';
+        div.innerHTML = `<h3>${index+1}. ${item.q}</h3><div class="options"></div>`;
+        const opts = div.querySelector('.options');
+        item.options.forEach((opt, i) => {
+            opts.innerHTML += `
+                <label><input type="radio" name="q${index}" value="${i}" onchange="studentAnswers[${index}]=${i}">
+                ${String.fromCharCode(65+i)}. ${opt}</label>
+            `;
+        });
+        form.appendChild(div);
+    });
+}
+
+function submitQuiz() {
+    if (!currentTeacherUID) return alert('Không xác định được giáo viên chủ quản.');
+
+    const studentName = document.getElementById('student-name').value.trim();
+    const studentClass = document.getElementById('student-class').value;
+
+    let score = 0;
+    questions.forEach((item, index) => {
+        if (studentAnswers[index] !== null && studentAnswers[index] === item.answer) score++;
+    });
+
+    // Lưu bài nộp vào Firestore của giáo viên tương ứng
+    db.collection('teachers').doc(currentTeacherUID).collection('submissions').add({
+        name: studentName,
+        class: studentClass,
+        answers: studentAnswers,
+        score: score,
+        total: questions.length,
+        timestamp: new Date()
+    });
+
+    let resultHTML = `<h2>KẾT QUẢ BÀI LÀM</h2>`;
+    resultHTML += `<p><strong>Họ và tên:</strong> ${studentName}<br><strong>Lớp:</strong> ${studentClass}</p><hr>`;
+
+    questions.forEach((item, index) => {
+        const chosen = studentAnswers[index] !== null ? String.fromCharCode(65 + studentAnswers[index]) : 'Chưa chọn';
+        const correct = String.fromCharCode(65 + item.answer);
+        const statusColor = studentAnswers[index] === item.answer ? '#27ae60' : '#e74c3c';
+        resultHTML += `<p>Câu ${index+1}: <span style="color:${statusColor}"><strong>${chosen}</strong></span> 
+                       → ${studentAnswers[index] === item.answer ? 'ĐÚNG' : 'SAI'} (đáp án đúng: ${correct})</p>`;
+    });
+
+    resultHTML += `<p><strong>ĐIỂM: ${score}/${questions.length} (1 điểm/câu)</strong></p>`;
+
+    document.getElementById('result').innerHTML = resultHTML;
+    document.getElementById('result').style.display = 'block';
+    document.getElementById('result').scrollIntoView({behavior: 'smooth'});
+}
+
+// Khi giáo viên đăng nhập ở admin.html, lưu UID vào localStorage để index.html sử dụng
+// (admin.html đã có đoạn này ở phiên bản trước, nhưng để chắc chắn, bạn có thể thêm vào admin.html nếu chưa có)
+if (window.location.href.includes('admin.html')) {
+    firebase.auth().onAuthStateChanged(user => {
+        if (user) localStorage.setItem('currentTeacherUID', user.uid);
+    });
+}
+</script>
+</body>
+</html>
